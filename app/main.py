@@ -34,12 +34,18 @@ from app.downloader import (
     is_thumbnail_only,
 )
 from app.fonts import FONT_FAMILY, load_custom_fonts
-from app.history import add_history_entry, clear_history, load_history
+from app.history import (
+    add_history_entry,
+    clear_history,
+    format_timestamp,
+    load_history,
+    missing_file_count,
+)
 from app.settings import load_settings, save_settings
 from app.sound import play_complete_sound
 from app.winutil import is_admin, relaunch_as_admin
 
-APP_VERSION = "v1.7.1"
+APP_VERSION = "v1.7.2"
 
 ICON_PATH = (
     Path(sys._MEIPASS) / "assets" / "icons" / "rounded_y_logo.ico"
@@ -529,12 +535,24 @@ class App(ctk.CTk):
                 info_col, text=entry.get("title") or "(不明)", font=self.font_normal, anchor="w", justify="left"
             ).pack(fill="x")
             sub = (
-                f"{entry.get('timestamp', '')} | {entry.get('kind', '')} "
+                f"{format_timestamp(entry.get('timestamp', ''))} | {entry.get('kind', '')} "
                 f"{entry.get('quality', '')} {entry.get('container', '')}"
             ).replace("  ", " ")
             ctk.CTkLabel(info_col, text=sub, font=self.font_small, text_color="gray60", anchor="w").pack(fill="x")
 
             files = entry.get("files") or []
+            missing = missing_file_count(files)
+            if files and missing:
+                warning = (
+                    "保存先が見つかりません（移動・削除済み）" if missing == len(files)
+                    else f"一部のファイルが見つかりません（{missing}/{len(files)}件）"
+                )
+                ctk.CTkLabel(
+                    info_col, text=warning, font=self.font_small,
+                    text_color=("#b3261e", "#ff8a80"), anchor="w"
+                ).pack(fill="x")
+
+            url = entry.get("url")
             btn_col = ctk.CTkFrame(row, fg_color="transparent")
             btn_col.pack(side="right", padx=8, pady=6)
             ctk.CTkButton(
@@ -544,7 +562,13 @@ class App(ctk.CTk):
             ctk.CTkButton(
                 btn_col, text="コピー", width=60, font=self.font_small,
                 command=lambda f=files: self._copy_history_files(f)
-            ).pack(side="left")
+            ).pack(side="left", padx=(0, 4))
+            url_button = ctk.CTkButton(btn_col, text="URLコピー", width=84, font=self.font_small)
+            url_button.configure(
+                state="normal" if url else "disabled",
+                command=lambda u=url, b=url_button: self._copy_history_url(u, b),
+            )
+            url_button.pack(side="left")
 
     def _open_history_folder(self, files):
         if not files:
@@ -558,6 +582,17 @@ class App(ctk.CTk):
 
     def _copy_history_files(self, files):
         copy_files_to_clipboard(files)
+
+    def _copy_history_url(self, url, button):
+        self.clipboard_clear()
+        self.clipboard_append(url)
+        button.configure(text="コピー済")
+
+        def reset_label():
+            if button.winfo_exists():
+                button.configure(text="URLコピー")
+
+        self.after(1500, reset_label)
 
     def _clear_history_and_refresh(self, scroll):
         clear_history()
