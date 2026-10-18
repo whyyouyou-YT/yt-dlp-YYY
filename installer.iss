@@ -2,7 +2,7 @@
 ; ビルド: "C:\Users\yuuma\AppData\Local\Programs\Inno Setup 6\ISCC.exe" installer.iss
 
 #define MyAppName "yt-dlp-YYY"
-#define MyAppVersion "1.7.2"
+#define MyAppVersion "1.7.3-beta1"
 #define MyAppExeName "yt-dlp-YYY.exe"
 #define MyAppSourceExe "dist\yt-dlp-YYY.exe"
 

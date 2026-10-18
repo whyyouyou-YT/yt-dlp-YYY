@@ -45,7 +45,7 @@ from app.settings import load_settings, save_settings
 from app.sound import play_complete_sound
 from app.winutil import is_admin, relaunch_as_admin
 
-APP_VERSION = "v1.7.2"
+APP_VERSION = "β1.7.3"
 
 ICON_PATH = (
     Path(sys._MEIPASS) / "assets" / "icons" / "rounded_y_logo.ico"
