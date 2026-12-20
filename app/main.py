@@ -45,7 +45,7 @@ from app.settings import load_settings, save_settings
 from app.sound import play_complete_sound
 from app.winutil import is_admin, relaunch_as_admin
 
-APP_VERSION = "v1.7.2"
+APP_VERSION = "v1.7.5"
 
 ICON_PATH = (
     Path(sys._MEIPASS) / "assets" / "icons" / "rounded_y_logo.ico"
@@ -83,6 +83,9 @@ class App(ctk.CTk):
         self.progress_queue: "queue.Queue" = queue.Queue()
         self.downloader = Downloader(self.progress_queue)
         self.is_downloading = False
+        # 保存名: 貼り付け時にタイトルを取得して入れる（FR-2）。古い取得結果を捨てるための要求番号と、手で編集したかの印
+        self._title_req_id = 0
+        self._name_dirty = False
 
         appearance = self.settings.get("appearance", APPEARANCE_OPTIONS[0])
         if appearance not in APPEARANCE_OPTIONS:
@@ -152,6 +155,14 @@ class App(ctk.CTk):
         self.container_menu.pack(fill="x")
 
         self._on_kind_change(self.kind_var.get())
+
+        name_frame = ctk.CTkFrame(self)
+        name_frame.pack(fill="x", **pad)
+        ctk.CTkLabel(name_frame, text="保存名", font=self.font_bold, anchor="center").pack(fill="x", padx=8, pady=(8, 0))
+        self.name_var = ctk.StringVar(value="")
+        self.name_entry = ctk.CTkEntry(name_frame, textvariable=self.name_var, font=self.font_normal)
+        self.name_entry.pack(fill="x", padx=8, pady=(0, 8))
+        self.name_entry.bind("<KeyRelease>", self._on_name_edited)
 
         out_frame = ctk.CTkFrame(self)
         out_frame.pack(fill="x", **pad)
@@ -337,8 +348,30 @@ class App(ctk.CTk):
             text = self.clipboard_get()
         except Exception:
             return
+        url = text.strip()
         self.url_entry.delete(0, "end")
-        self.url_entry.insert(0, text.strip())
+        self.url_entry.insert(0, url)
+        # 貼り付けのたびに保存名を動画のタイトルから取り直す（FR-2）
+        self._name_dirty = False
+        self._title_req_id += 1
+        self.name_var.set("")
+        if not url:
+            return
+        self.status_label.configure(text="タイトルを取得中...")
+        req_id = self._title_req_id
+        threading.Thread(target=self._fetch_title, args=(url, req_id), daemon=True).start()
+
+    def _fetch_title(self, url, req_id):
+        # 別スレッドで実行する。Tkの部品には触らず、結果はキューでメインスレッドへ渡す
+        try:
+            info = self.downloader.probe(url)
+        except Exception as exc:
+            self.progress_queue.put(("title_failed", (req_id, url, str(exc))))
+            return
+        self.progress_queue.put(("title", (req_id, url, info)))
+
+    def _on_name_edited(self, _event=None):
+        self._name_dirty = True
 
     def _browse_output_dir(self):
         chosen = filedialog.askdirectory(initialdir=self.output_dir_var.get() or str(Path.home()))
@@ -383,6 +416,9 @@ class App(ctk.CTk):
         if thumbnail_only:
             # 「サムネイルをダウンロード」ボタン: 画面の種別選択に関わらずサムネイルだけをjpgで保存する
             kind, container, save_thumbnail = KIND_THUMBNAIL_ONLY, THUMBNAIL_FORMAT, False
+        # 取得中のタイトルがまだ届いていれば無効にする（開始後に保存名が書き換わらないように）
+        self._title_req_id += 1
+        name_template = self.name_var.get()
         self.current_output_dir = output_dir
         self._pending_meta = {"url": url, "kind": kind, "quality": quality, "container": container, "title": None}
 
@@ -393,11 +429,13 @@ class App(ctk.CTk):
         self._set_downloading_state(True)
 
         thread = threading.Thread(
-            target=self._worker, args=(url, output_dir, kind, quality, container, save_thumbnail), daemon=True
+            target=self._worker,
+            args=(url, output_dir, kind, quality, container, save_thumbnail, name_template),
+            daemon=True,
         )
         thread.start()
 
-    def _worker(self, url, output_dir, kind, quality, container, save_thumbnail=False):
+    def _worker(self, url, output_dir, kind, quality, container, save_thumbnail=False, name_template=None):
         try:
             info = self.downloader.probe(url)
         except Exception as exc:
@@ -407,7 +445,8 @@ class App(ctk.CTk):
         self._pending_meta["title"] = info["title"]
         self.progress_queue.put(("status", f"{target_kind}を処理中: {info['title']}"))
         self.downloader.download(
-            url, output_dir, kind, quality, container, info["is_playlist"], save_thumbnail
+            url, output_dir, kind, quality, container, info["is_playlist"], save_thumbnail,
+            name_template=name_template,
         )
 
     def _cancel_download(self):
@@ -442,6 +481,35 @@ class App(ctk.CTk):
             self._finish("キャンセルしました")
         elif kind == "error":
             self._finish(f"エラー: {payload}")
+        elif kind == "title":
+            self._apply_fetched_title(payload)
+        elif kind == "title_failed":
+            self._apply_title_failure(payload)
+
+    def _is_current_title_request(self, req_id, url) -> bool:
+        return req_id == self._title_req_id and self.url_entry.get().strip() == url
+
+    def _apply_fetched_title(self, payload):
+        req_id, url, info = payload
+        if not self._is_current_title_request(req_id, url):
+            return
+        self.status_label.configure(text="")
+        if info.get("is_playlist"):
+            # プレイリストのタイトルを使うと中の全動画が同じ名前になるため、各動画のタイトルのままにする
+            self.name_var.set("%(title)s")
+            return
+        if self._name_dirty:
+            # 利用者が手で編集していたら上書きしない
+            return
+        self.name_var.set(info.get("title") or "%(title)s")
+
+    def _apply_title_failure(self, payload):
+        req_id, url, _message = payload
+        if not self._is_current_title_request(req_id, url):
+            return
+        if not self.name_var.get().strip():
+            self.name_var.set("%(title)s")
+        self.status_label.configure(text="タイトルを取得できませんでした（既定の名前で保存します）")
 
     def _update_progress(self, payload):
         percent = payload.get("percent")

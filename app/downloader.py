@@ -54,6 +54,35 @@ _RETRYABLE_MARKERS = (
     "please report this issue",
 )
 
+# 保存名の末尾に付いていたら取り除く拡張子（拡張子は出力時に付け直すため）。
+# タイトル末尾の「Ver.2」のような一般語は対象にしない。
+EXTENSION_WORDS = frozenset(
+    {"mp4", "mkv", "webm", "mp3", "m4a", "wav", "opus", "ogg", "flac", "aac", "jpg", "jpeg", "png", "webp"}
+)
+DEFAULT_NAME_TEMPLATE = "%(title)s"
+_FORBIDDEN_NAME_CHARS = '\\/:*?"<>|'
+
+
+def build_output_template(name: str | None) -> str:
+    """保存名（利用者の入力、または取得したタイトル）からファイル名のテンプレートを作る。
+
+    戻り値は保存先フォルダの直下に付ける葉の部分（例: "曲名.%(ext)s"）。
+    空欄・空白だけのときは既定の "%(title)s"。拡張子は後から付けるため、
+    末尾の "%(ext)s" と固定リストの拡張子は取り除く。Windowsで使えない文字は "_" に置換する。
+    """
+    base = (name or "").strip()
+    if base.endswith("%(ext)s"):
+        base = base[: -len("%(ext)s")].rstrip().rstrip(".").rstrip()
+    dot = base.rfind(".")
+    if dot > 0 and base[dot + 1:].lower() in EXTENSION_WORDS:
+        base = base[:dot]
+    base = base.strip()
+    if not base:
+        base = DEFAULT_NAME_TEMPLATE
+    for ch in _FORBIDDEN_NAME_CHARS:
+        base = base.replace(ch, "_")
+    return base + ".%(ext)s"
+
 
 class DownloadCancelled(_YtDlpDownloadCancelled):
     """yt_dlp.utils.DownloadCancelledのサブクラスにする必要がある。
@@ -239,13 +268,15 @@ class Downloader:
         container: str,
         is_playlist: bool,
         save_thumbnail: bool = False,
+        name_template: str | None = None,
     ):
         self.reset_cancel()
 
+        leaf = build_output_template(name_template)
         if is_playlist:
-            outtmpl = str(Path(output_dir) / "%(playlist_title)s" / "%(title)s.%(ext)s")
+            outtmpl = str(Path(output_dir) / "%(playlist_title)s" / leaf)
         else:
-            outtmpl = str(Path(output_dir) / "%(title)s.%(ext)s")
+            outtmpl = str(Path(output_dir) / leaf)
 
         last_error = None
         for attempt, player_client in enumerate(PLAYER_CLIENT_FALLBACKS):

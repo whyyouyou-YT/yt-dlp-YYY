@@ -1,4 +1,4 @@
-# yt-dlp-YYY (v1.7.2)
+# yt-dlp-YYY (v1.7.5)
 
 yt-dlpを使ってYouTubeの動画+音声をダウンロードするGUIソフト。`dist/yt-dlp-YYY.exe` を実行するだけで、Python/ffmpegなどの追加環境構築なしにダウンロードできる。
 
