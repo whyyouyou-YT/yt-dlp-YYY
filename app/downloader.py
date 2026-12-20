@@ -1,4 +1,5 @@
 import queue
+import re
 import sys
 import tempfile
 import threading
@@ -63,24 +64,37 @@ DEFAULT_NAME_TEMPLATE = "%(title)s"
 _FORBIDDEN_NAME_CHARS = '\\/:*?"<>|'
 
 
-def build_output_template(name: str | None) -> str:
+def _strip_trailing_ext(base: str) -> str:
+    """末尾の %(ext)s と固定リストの拡張子を、末尾が変わらなくなるまで取り除く。"""
+    while True:
+        before = base
+        if base.endswith("%(ext)s"):
+            base = base[: -len("%(ext)s")].rstrip().rstrip(".").rstrip()
+        dot = base.rfind(".")
+        if dot > 0 and base[dot + 1:].lower() in EXTENSION_WORDS:
+            base = base[:dot].rstrip()
+        if base == before:
+            return base
+
+
+def build_output_template(name: str | None, is_playlist: bool = False) -> str:
     """保存名（利用者の入力、または取得したタイトル）からファイル名のテンプレートを作る。
 
     戻り値は保存先フォルダの直下に付ける葉の部分（例: "曲名.%(ext)s"）。
-    空欄・空白だけのときは既定の "%(title)s"。拡張子は後から付けるため、
-    末尾の "%(ext)s" と固定リストの拡張子は取り除く。Windowsで使えない文字は "_" に置換する。
+    空欄・空白だけのときは既定の "%(title)s"。拡張子は後から付けるため、末尾の
+    "%(ext)s" と固定リストの拡張子は取り除く。Windowsで使えない文字は "_" に置換する。
+    "%(項目)s" の形はyt-dlpのテンプレートとして残し（要件どおり）、それ以外の "%" は
+    "%%" にして文字として出す。プレイリストで保存名を指定したときは、動画ごとに別の
+    名前になるよう項目番号を付ける（既定の "%(title)s" のときは不要）。
     """
-    base = (name or "").strip()
-    if base.endswith("%(ext)s"):
-        base = base[: -len("%(ext)s")].rstrip().rstrip(".").rstrip()
-    dot = base.rfind(".")
-    if dot > 0 and base[dot + 1:].lower() in EXTENSION_WORDS:
-        base = base[:dot]
-    base = base.strip()
+    base = _strip_trailing_ext((name or "").strip())
     if not base:
         base = DEFAULT_NAME_TEMPLATE
     for ch in _FORBIDDEN_NAME_CHARS:
         base = base.replace(ch, "_")
+    base = re.sub(r"%(?!\()", "%%", base)
+    if is_playlist and base != DEFAULT_NAME_TEMPLATE:
+        base = base + "_%(playlist_index)s"
     return base + ".%(ext)s"
 
 
@@ -272,7 +286,7 @@ class Downloader:
     ):
         self.reset_cancel()
 
-        leaf = build_output_template(name_template)
+        leaf = build_output_template(name_template, is_playlist)
         if is_playlist:
             outtmpl = str(Path(output_dir) / "%(playlist_title)s" / leaf)
         else:

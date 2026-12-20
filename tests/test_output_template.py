@@ -40,6 +40,20 @@ class BuildOutputTemplateTest(unittest.TestCase):
     def test_title_placeholder_is_kept_as_template(self):
         self.assertEqual(build_output_template("%(title)s"), "%(title)s.%(ext)s")
 
+    def test_repeated_ext_placeholder_and_extension_are_all_removed(self):
+        self.assertEqual(build_output_template("曲名.%(ext)s.mp4"), "曲名.%(ext)s")
+        self.assertEqual(build_output_template("曲名.mp4.mp3"), "曲名.%(ext)s")
+
+    def test_bare_percent_is_escaped_but_field_is_kept(self):
+        self.assertEqual(build_output_template("50% off"), "50%% off.%(ext)s")
+        self.assertEqual(build_output_template("作品%(id)s"), "作品%(id)s.%(ext)s")
+
+    def test_playlist_custom_name_gets_index(self):
+        self.assertEqual(build_output_template("講義", True), "講義_%(playlist_index)s.%(ext)s")
+
+    def test_playlist_default_name_has_no_index(self):
+        self.assertEqual(build_output_template(None, True), "%(title)s.%(ext)s")
+
 
 if __name__ == "__main__":
     unittest.main()
