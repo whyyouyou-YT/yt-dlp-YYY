@@ -87,6 +87,7 @@ class App(ctk.CTk):
         self._title_req_id = 0
         self._name_dirty = False
         self._setting_name = False
+        self._title_url = ""
 
         appearance = self.settings.get("appearance", APPEARANCE_OPTIONS[0])
         if appearance not in APPEARANCE_OPTIONS:
@@ -357,6 +358,7 @@ class App(ctk.CTk):
         # 貼り付けのたびに保存名を動画のタイトルから取り直す（FR-2）
         self._name_dirty = False
         self._title_req_id += 1
+        self._title_url = url
         self._set_name_from_app("")
         if not url:
             self.status_label.configure(text="")
@@ -387,8 +389,8 @@ class App(ctk.CTk):
             self._setting_name = False
 
     def _on_url_edited(self, _event=None):
-        # URL欄を空にしたら、取得中の要求を取り消し、表示を消す（古い結果で保存名が変わらないように）
-        if self.url_entry.get().strip():
+        # 取得中のURLから変わった（空にした・書き換えた）ら、取得中の要求を取り消し、表示を消す
+        if self.url_entry.get().strip() == self._title_url:
             return
         self._title_req_id += 1
         if self.status_label.cget("text") == "タイトルを取得中...":
