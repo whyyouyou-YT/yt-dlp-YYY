@@ -17,6 +17,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+import tkinter as tk
 from tkinter import filedialog
 
 import customtkinter as ctk
@@ -88,6 +89,11 @@ class App(ctk.CTk):
         self._name_dirty = False
         self._setting_name = False
         self._title_url = ""
+        # 取得中のグルグル（保存名欄の左端）の状態
+        self._spinner_running = False
+        self._spinner_angle = 0
+        self._spinner_job = None
+        self._spinner_arc = None
 
         appearance = self.settings.get("appearance", APPEARANCE_OPTIONS[0])
         if appearance not in APPEARANCE_OPTIONS:
@@ -167,6 +173,10 @@ class App(ctk.CTk):
         self.name_var.trace_add("write", self._on_name_edited)
         self.name_entry = ctk.CTkEntry(name_frame, textvariable=self.name_var, font=self.font_normal)
         self.name_entry.pack(fill="x", padx=8, pady=(0, 8))
+        # 取得中のグルグル（ドーナツ型）。保存名欄の左端に重ね、表示しないときは隠す
+        self.name_spinner = tk.Canvas(name_frame, width=18, height=18, highlightthickness=0, bd=0)
+        # グルグルの上をクリックしても、保存名欄に入力できるようにする（グルグルが重なって入力を遮らないように）
+        self.name_spinner.bind("<Button-1>", lambda _e: self.name_entry.focus_set())
 
         out_frame = ctk.CTkFrame(self)
         out_frame.pack(fill="x", **pad)
@@ -362,8 +372,10 @@ class App(ctk.CTk):
         self._set_name_from_app("")
         if not url:
             self.status_label.configure(text="")
+            self._hide_spinner()
             return
         self.status_label.configure(text="タイトルを取得中...")
+        self._show_spinner()
         req_id = self._title_req_id
         threading.Thread(target=self._fetch_title, args=(url, req_id), daemon=True).start()
 
@@ -380,6 +392,8 @@ class App(ctk.CTk):
         # 保存名欄の値が変わったとき（利用者の入力）に印を付ける。アプリ自身の書き込みは除く
         if not self._setting_name:
             self._name_dirty = True
+            # 利用者が入力し始めたら、グルグルは消す（文字と重ならないように）
+            self._hide_spinner()
 
     def _set_name_from_app(self, value):
         self._setting_name = True
@@ -388,11 +402,46 @@ class App(ctk.CTk):
         finally:
             self._setting_name = False
 
+    def _pick_color(self, color):
+        # 明るさの設定に合わせて色を選ぶ（(ライト, ダーク) の組、または単色）
+        if isinstance(color, (tuple, list)):
+            return color[1] if ctk.get_appearance_mode() == "Dark" else color[0]
+        return color
+
+    def _show_spinner(self):
+        if self._spinner_running:
+            return
+        self._spinner_running = True
+        self.name_spinner.configure(bg=self._pick_color(self.name_entry.cget("fg_color")))
+        self.name_spinner.delete("all")
+        self._spinner_arc = self.name_spinner.create_arc(
+            2, 2, 16, 16, start=self._spinner_angle, extent=270, style="arc", width=3, outline=ACCENT_COLOR["fg"]
+        )
+        self.name_spinner.place(in_=self.name_entry, x=10, rely=0.5, anchor="w")
+        self._spin_step()
+
+    def _spin_step(self):
+        if not self._spinner_running:
+            return
+        self._spinner_angle = (self._spinner_angle + 30) % 360
+        self.name_spinner.itemconfigure(self._spinner_arc, start=self._spinner_angle)
+        self._spinner_job = self.after(60, self._spin_step)
+
+    def _hide_spinner(self):
+        if not self._spinner_running:
+            return
+        self._spinner_running = False
+        if self._spinner_job is not None:
+            self.after_cancel(self._spinner_job)
+            self._spinner_job = None
+        self.name_spinner.place_forget()
+
     def _on_url_edited(self, _event=None):
         # 取得中のURLから変わった（空にした・書き換えた）ら、取得中の要求を取り消し、表示を消す
         if self.url_entry.get().strip() == self._title_url:
             return
         self._title_req_id += 1
+        self._hide_spinner()
         if self.status_label.cget("text") == "タイトルを取得中...":
             self.status_label.configure(text="")
 
@@ -441,6 +490,7 @@ class App(ctk.CTk):
             kind, container, save_thumbnail = KIND_THUMBNAIL_ONLY, THUMBNAIL_FORMAT, False
         # 取得中のタイトルがまだ届いていれば無効にする（開始後に保存名が書き換わらないように）
         self._title_req_id += 1
+        self._hide_spinner()
         name_template = self.name_var.get()
         self.current_output_dir = output_dir
         self._pending_meta = {"url": url, "kind": kind, "quality": quality, "container": container, "title": None}
@@ -517,6 +567,7 @@ class App(ctk.CTk):
         if not self._is_current_title_request(req_id, url):
             return
         self.status_label.configure(text="")
+        self._hide_spinner()
         if self._name_dirty:
             # 利用者が手で編集していたら、プレイリストでも上書きしない
             return
@@ -530,6 +581,7 @@ class App(ctk.CTk):
         req_id, url, _message = payload
         if not self._is_current_title_request(req_id, url):
             return
+        self._hide_spinner()
         if self._name_dirty or self.name_var.get().strip():
             # 利用者の入力は消さない
             self.status_label.configure(text="タイトルを取得できませんでした")
