@@ -67,8 +67,9 @@ class App(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title(f"yt-dlp-YYY ダウンローダー {APP_VERSION}" + ("（管理者）" if is_admin() else ""))
-        self.geometry("700x600")
-        self.minsize(620, 540)
+        # 既定の高さは、保存名の欄を含む全体が写る高さ（内容の必要高さは約672px）
+        self.geometry("700x720")
+        self.minsize(620, 672)
         if ICON_PATH.exists():
             try:
                 self.iconbitmap(str(ICON_PATH))
