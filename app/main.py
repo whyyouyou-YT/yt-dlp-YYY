@@ -86,6 +86,7 @@ class App(ctk.CTk):
         # 保存名: 貼り付け時にタイトルを取得して入れる（FR-2）。古い取得結果を捨てるための要求番号と、手で編集したかの印
         self._title_req_id = 0
         self._name_dirty = False
+        self._setting_name = False
 
         appearance = self.settings.get("appearance", APPEARANCE_OPTIONS[0])
         if appearance not in APPEARANCE_OPTIONS:
@@ -109,6 +110,7 @@ class App(ctk.CTk):
             url_row, placeholder_text="https://www.youtube.com/watch?v=...", font=self.font_normal
         )
         self.url_entry.pack(side="left", fill="x", expand=True)
+        self.url_entry.bind("<KeyRelease>", self._on_url_edited)
         ctk.CTkButton(
             url_row, text="貼り付け", width=80, font=self.font_normal, command=self._paste_url
         ).pack(side="left", padx=(8, 0))
@@ -160,9 +162,10 @@ class App(ctk.CTk):
         name_frame.pack(fill="x", **pad)
         ctk.CTkLabel(name_frame, text="保存名", font=self.font_bold, anchor="center").pack(fill="x", padx=8, pady=(8, 0))
         self.name_var = ctk.StringVar(value="")
+        # 値の変化で手編集を検知する（キーを離すタイミングに依らない）。アプリ自身の書き込みは除く
+        self.name_var.trace_add("write", self._on_name_edited)
         self.name_entry = ctk.CTkEntry(name_frame, textvariable=self.name_var, font=self.font_normal)
         self.name_entry.pack(fill="x", padx=8, pady=(0, 8))
-        self.name_entry.bind("<KeyRelease>", self._on_name_edited)
 
         out_frame = ctk.CTkFrame(self)
         out_frame.pack(fill="x", **pad)
@@ -354,8 +357,9 @@ class App(ctk.CTk):
         # 貼り付けのたびに保存名を動画のタイトルから取り直す（FR-2）
         self._name_dirty = False
         self._title_req_id += 1
-        self.name_var.set("")
+        self._set_name_from_app("")
         if not url:
+            self.status_label.configure(text="")
             return
         self.status_label.configure(text="タイトルを取得中...")
         req_id = self._title_req_id
@@ -370,8 +374,25 @@ class App(ctk.CTk):
             return
         self.progress_queue.put(("title", (req_id, url, info)))
 
-    def _on_name_edited(self, _event=None):
-        self._name_dirty = True
+    def _on_name_edited(self, *_args):
+        # 保存名欄の値が変わったとき（利用者の入力）に印を付ける。アプリ自身の書き込みは除く
+        if not self._setting_name:
+            self._name_dirty = True
+
+    def _set_name_from_app(self, value):
+        self._setting_name = True
+        try:
+            self.name_var.set(value)
+        finally:
+            self._setting_name = False
+
+    def _on_url_edited(self, _event=None):
+        # URL欄を空にしたら、取得中の要求を取り消し、表示を消す（古い結果で保存名が変わらないように）
+        if self.url_entry.get().strip():
+            return
+        self._title_req_id += 1
+        if self.status_label.cget("text") == "タイトルを取得中...":
+            self.status_label.configure(text="")
 
     def _browse_output_dir(self):
         chosen = filedialog.askdirectory(initialdir=self.output_dir_var.get() or str(Path.home()))
@@ -494,21 +515,25 @@ class App(ctk.CTk):
         if not self._is_current_title_request(req_id, url):
             return
         self.status_label.configure(text="")
+        if self._name_dirty:
+            # 利用者が手で編集していたら、プレイリストでも上書きしない
+            return
         if info.get("is_playlist"):
             # プレイリストのタイトルを使うと中の全動画が同じ名前になるため、各動画のタイトルのままにする
-            self.name_var.set("%(title)s")
+            self._set_name_from_app("%(title)s")
             return
-        if self._name_dirty:
-            # 利用者が手で編集していたら上書きしない
-            return
-        self.name_var.set(info.get("title") or "%(title)s")
+        self._set_name_from_app(info.get("title") or "%(title)s")
 
     def _apply_title_failure(self, payload):
         req_id, url, _message = payload
         if not self._is_current_title_request(req_id, url):
             return
-        if not self.name_var.get().strip():
-            self.name_var.set("%(title)s")
+        if self._name_dirty or self.name_var.get().strip():
+            # 利用者の入力は消さない
+            self.status_label.configure(text="タイトルを取得できませんでした")
+            return
+        # 未編集で空欄のときだけ既定の名前を入れる
+        self._set_name_from_app("%(title)s")
         self.status_label.configure(text="タイトルを取得できませんでした（既定の名前で保存します）")
 
     def _update_progress(self, payload):
